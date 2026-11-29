@@ -19,14 +19,7 @@ model = tf.keras.models.load_model(
 print("Input shape:", model.input_shape)
 print("Output shape:", model.output_shape)
 
-f_s, x = wavfile.read(validation_track)
-if(x.dtype==np.int32):
-  x = x / (2**31)
-elif(x.dtype==np.int16):
-  x = x / (2**15)
-else:
-  raise ValueError(f"Unsupported sample type: {x.dtype}")
-  
+f_s, x = read_wav_as_float(validation_track)
 spectrogram = np.abs(librosa.cqt(x,sr=f_s, fmin=librosa.note_to_hz('A0'), bins_per_octave=12 * K, n_bins=88 * K+L, hop_length=HOP, sparsity=0.05))
 mask = build_hnma_mask(
         n_bins=88 * K,
