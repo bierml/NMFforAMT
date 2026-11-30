@@ -11,8 +11,12 @@ dataset_file = "./traindata.npz"
 RANDOM_SEED = 42
 #--------------------------------------------
 
-import tensorflow as tf
 import os
+# TensorFlow configuration (before importing TensorFlow)
+os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
+os.environ["TF_DETERMINISTIC_OPS"] = "1"
+
+import tensorflow as tf
 from typing import Union
 import numpy as np
 import librosa
@@ -23,25 +27,10 @@ from scipy.ndimage import label
 import soundfile as sf
 from scipy.ndimage import median_filter
 from scipy.signal import find_peaks
-os.environ['TF_ENABLE_ONEDNN_OPTS'] = '0'
 np.random.seed(RANDOM_SEED)
 tf.random.set_seed(RANDOM_SEED)
 ArrayLike = Union[np.ndarray, list]
-
-
-def normalize_piano_roll(H, gamma=5.0):
-
-    H = np.asarray(H, dtype=np.float32)
-
-    H = np.maximum(H, 0.0)
-
-    H = np.log1p(gamma * H)
-
-    scale = np.percentile(H, 99)
-
-    H /= max(scale, 1e-8)
-
-    return H
+tf.config.experimental.enable_op_determinism()
 
 def normalize_NMF(W,H):
   W_c = W.copy()
@@ -617,24 +606,6 @@ def build_hnma_mask(
         W_init /= np.maximum(norms, 1e-12)
 
     return W_init
-
-
-def norm_log(H, gamma=5):
-    return np.log1p(gamma * H)
-
-def med_filter(X, sz=5):
-  X_r = np.zeros(X.shape)
-  for i in range(X.shape[0]):
-    X_r[i,:] = scipy.ndimage.median_filter(X[i,:], size=sz, cval=0, mode='constant')
-  return X_r
-
-def enforce_min_duration(B, min_len=10):
-    for q in range(B.shape[0]):
-        labels, n = label(B[q])
-        for i in range(1, n+1):
-            if np.sum(labels == i) < min_len:
-                B[q][labels == i] = 0
-    return B
 
 def evaluate_results(H_et,H):
   #H_et - reference transcription of the piece
@@ -1301,8 +1272,6 @@ def extract_binary_data():
       hop_length=HOP,
       mode="binary"
     )
-    #H = norm_log(H,5)
-    print(H.shape[1],B.shape[1])
     data.append((H[0:88,:],B))
     del x, spectrogram
     del W, H, B

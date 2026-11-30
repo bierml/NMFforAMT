@@ -8,6 +8,7 @@ Original file is located at
 """
 from declarations import *
 import random
+random.seed(RANDOM_SEED)
 my_file = Path(dataset_file)
 if my_file.is_file():
     loaded = np.load(dataset_file, allow_pickle=True)
