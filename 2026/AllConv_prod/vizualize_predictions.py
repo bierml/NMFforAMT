@@ -30,7 +30,8 @@ mask = build_hnma_mask(
         midi_min=21,
         n_harmonics=10
 )
-    
+mask = np.hstack((mask, np.ones((mask.shape[0], 1))))
+
 W, H = regularized_nmf_tf(
         spectrogram,
         W_init=mask,
@@ -45,7 +46,7 @@ W, H = regularized_nmf_tf(
 )
 (_, H) = normalize_NMF(W,H)
 onsets = detect_onsets_nmf(
-    H,
+    H[:88,:],
     smooth_size=3,
     min_peak_distance=9,
     merge_frames=2,

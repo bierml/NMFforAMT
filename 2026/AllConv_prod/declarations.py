@@ -32,6 +32,14 @@ tf.random.set_seed(RANDOM_SEED)
 ArrayLike = Union[np.ndarray, list]
 tf.config.experimental.enable_op_determinism()
 
+def enforce_min_duration(B, min_len=10):
+    for q in range(B.shape[0]):
+        labels, n = label(B[q])
+        for i in range(1, n+1):
+            if np.sum(labels == i) < min_len:
+                B[q][labels == i] = 0
+    return B
+
 def normalize_NMF(W,H):
   W_c = W.copy()
   H_c = H.copy()
@@ -1252,6 +1260,7 @@ def extract_binary_data():
         midi_min=21,
         n_harmonics=10
     )
+    mask = np.hstack((mask, np.ones((mask.shape[0], 1))))
     W, H = regularized_nmf_tf(
         spectrogram,
         W_init=mask,
