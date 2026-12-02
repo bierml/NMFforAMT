@@ -32,6 +32,143 @@ tf.random.set_seed(RANDOM_SEED)
 ArrayLike = Union[np.ndarray, list]
 tf.config.experimental.enable_op_determinism()
 
+def exponential_temporal_weights(radius, decay=2.0, normalize=True):
+    """
+    Construct an exponential temporal weighting profile.
+
+    weights[d] corresponds to the temporal distance d.
+    weights[0] is always zero.
+    """
+    if radius < 0:
+        raise ValueError("radius must be nonnegative.")
+    if decay <= 0:
+        raise ValueError("decay must be positive.")
+
+    weights = np.zeros(radius + 1, dtype=np.float64)
+
+    if radius > 0:
+        lags = np.arange(1, radius + 1)
+        weights[1:] = np.exp(-lags / decay)
+
+        if normalize:
+            weights[1:] /= weights[1:].sum()
+
+    return weights
+
+
+def make_pitch_cross_weights(midi_notes, interval_weights):
+    """
+    Construct a pitch-dependent cross-correlation matrix.
+
+    interval_weights:
+        Dictionary mapping pitch intervals (in semitones) to
+        penalty weights.
+
+        For example:
+            {0: 1.0, 4: 0.5, 7: 0.5}
+
+        This assigns weights to octave, major-third and
+        perfect-fifth relationships.
+
+    The resulting matrix is symmetric and has a zero diagonal.
+    """
+    midi_notes = np.asarray(midi_notes)
+
+    if midi_notes.ndim != 1:
+        raise ValueError("midi_notes must be one-dimensional.")
+
+    n = len(midi_notes)
+    C = np.zeros((n, n), dtype=np.float64)
+
+    for i in range(n):
+        for j in range(i + 1, n):
+            interval = abs(int(midi_notes[i]) - int(midi_notes[j])) % 12
+
+            # Account for the symmetric interval.
+            if interval not in interval_weights:
+                interval = (12 - interval) % 12
+
+            weight = interval_weights.get(interval, 0.0)
+
+            C[i, j] = weight
+            C[j, i] = weight
+
+    return C
+
+def med_filter(X, sz=5):
+  X_r = np.zeros(X.shape)
+  for i in range(X.shape[0]):
+    X_r[i,:] = scipy.ndimage.median_filter(X[i,:], size=sz, cval=0, mode='constant')
+  return X_r
+
+def make_pitch_cross_weights_v2(
+    midi_notes,
+    *,
+    close_weight=0.15,
+    close_range=4,
+    close_decay=2.0,
+    interval_weights=None,
+    normalize=True
+):
+    """
+    Construct a pitch decorrelation matrix.
+
+    Combines:
+      1. Local pitch proximity penalties.
+      2. Harmonic interval penalties.
+
+    Returns a symmetric matrix with zero diagonal.
+    """
+
+    midi_notes = np.asarray(midi_notes, dtype=np.int64)
+
+    if interval_weights is None:
+        interval_weights = {
+            0: 0.25,   # Octaves
+            4: 0.10,   # Major thirds
+            7: 0.10,   # Perfect fifths
+        }
+
+    n = len(midi_notes)
+    C = np.zeros((n, n), dtype=np.float64)
+
+    for i in range(n):
+        for j in range(i + 1, n):
+
+            distance = abs(int(midi_notes[i]) - int(midi_notes[j]))
+
+            # Local pitch proximity
+            if distance <= close_range:
+                local_penalty = (
+                    close_weight *
+                    np.exp(-distance / close_decay)
+                )
+            else:
+                local_penalty = 0.0
+
+            # Harmonic interval penalty
+            interval = distance % 12
+
+            harmonic_penalty = interval_weights.get(
+                interval,
+                interval_weights.get((12 - interval) % 12, 0.0)
+            )
+
+            weight = local_penalty + harmonic_penalty
+
+            C[i, j] = weight
+            C[j, i] = weight
+
+    np.fill_diagonal(C, 0.0)
+
+    # Normalize the maximum row sum.
+    if normalize:
+        row_sums = C.sum(axis=1)
+        scale = max(row_sums.max(), 1e-12)
+        C /= scale
+
+    return C
+
 def enforce_min_duration(B, min_len=10):
     for q in range(B.shape[0]):
         labels, n = label(B[q])
@@ -1238,6 +1375,28 @@ def make_features(H):
     )
 
 def extract_binary_data():
+  midi_notes = np.arange(21, 109)
+
+  C_pitch = make_pitch_cross_weights_v2(
+        midi_notes,
+        close_weight=0.15,
+        close_range=4,
+        close_decay=2.0,
+        interval_weights={
+            0: 0.25,
+            4: 0.10,
+            7: 0.10,
+        }
+    )
+
+  C = np.zeros((89, 89), dtype=np.float64)
+  C[:88, :88] = C_pitch
+
+  V = exponential_temporal_weights(
+        radius=2,
+        decay=1.0,
+        normalize=True
+    )
   dir_path = os.path.dirname(os.path.realpath(__file__))
   l = get_files("wav")
   l.remove(dir_path+"/"+validation_track)
@@ -1264,8 +1423,13 @@ def extract_binary_data():
     W, H = regularized_nmf_tf(
         spectrogram,
         W_init=mask,
-        mu1=1e-3,
+        mu1=1e-5,
         p=1.0,
+        mu2=0.0001,
+        cross_weights=C,
+        mu3=0.0001,
+        temporal_weights=V,
+        temporal_exponential=True,
         divergence="kl",
         update="both",
         normalize_W=False,
