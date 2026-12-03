@@ -8,7 +8,6 @@ Original file is located at
 """
 from scipy.io import wavfile
 from declarations import *
-os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 # Load the trained model
 model = tf.keras.models.load_model(
     "best_convnet.keras",
@@ -20,37 +19,14 @@ print("Input shape:", model.input_shape)
 print("Output shape:", model.output_shape)
 f = open("results.txt", "a")
 dir_path = os.path.dirname(os.path.realpath(__file__))
-l = get_files("wav")
-r = get_files("mid")
+l = get_files("wav", "test")
+r = get_files("mid", "test")
 for m in l.copy():
   if(not m[:-3]+"mid" in r):
     l.remove(m)
 for file_name_string_audio in l:
     f_s, x = read_wav_as_float(file_name_string_audio)
     spectrogram = np.abs(librosa.cqt(x,sr=f_s, fmin=librosa.note_to_hz('A0'), bins_per_octave=12 * K, n_bins=88 * K+L, hop_length=HOP, sparsity=0.05))
-
-    midi_notes = np.arange(21, 109)
-    
-    C_pitch = make_pitch_cross_weights_v2(
-            midi_notes,
-            close_weight=0.15,
-            close_range=4,
-            close_decay=2.0,
-            interval_weights={
-                0: 0.25,
-                4: 0.10,
-                7: 0.10,
-            }
-        )
-    
-    C = np.zeros((89, 89), dtype=np.float64)
-    C[:88, :88] = C_pitch
-    
-    V = exponential_temporal_weights(
-            radius=2,
-            decay=1.0,
-            normalize=True
-        )
     
     mask = build_hnma_mask(
             n_bins=88 * K,
@@ -66,13 +42,8 @@ for file_name_string_audio in l:
     W, H = regularized_nmf_tf(
             spectrogram,
             W_init=mask,
-            mu1=1e-5,
+            mu1=1e-3,
             p=1.0,
-            mu2=0.0001,
-            cross_weights=C,
-            mu3=0.0001,
-            temporal_weights=V,
-            temporal_exponential=True,
             divergence="kl",
             update="both",
             normalize_W=False,
@@ -97,12 +68,12 @@ for file_name_string_audio in l:
     workflow = model.predict(X, batch_size=512, verbose=0)
     workflow = np.array(workflow)
     B_pred = (workflow >= threshold).astype(np.uint8).T
-    B_f = filter_piano_roll_by_onsets(
-        B_pred,
-        onsets,
-        K=15
-    )
-    B_f = enforce_min_duration(B_f,12)
+    #B_f = filter_piano_roll_by_onsets(
+    #    B_pred,
+    #    onsets,
+    #    K=15
+    #)
+    #B_f = enforce_min_duration(B_f,12)
     
     M = midi_to_cqt_labels(file_name_string_audio[:-3]+"mid", H.shape[1], f_s, HOP)
     H1 = med_filter(H,sz=9)
@@ -113,10 +84,13 @@ for file_name_string_audio in l:
     #t = H3.max() * 0.125
     H4 = (H3 > threshold).astype(int)
     H5 = enforce_min_duration(H4,min_len=12)[:88,:]
-    print("Direct NN result: ", evaluate_results(M,B_pred))
-    print(f"Direct NN result: {evaluate_results(M,B_pred)}", file=f)
+    H_t = (H[:88,:] > threshold).astype(int)
+    print("Simple threshold binarization: ", evaluate_results(M,H_t))
+    print(f"Simple threshold binarization: {evaluate_results(M,H_t)}", file=f)
     print("Median filtration result: ", evaluate_results(M,H5))
     print(f"Median filtration result: {evaluate_results(M,H5)}", file=f)
-    print("Postprocessed NN result: ", evaluate_results(M,B_f))
-    print(f"Postprocessed NN result: {evaluate_results(M,B_f)}", file=f)
+    print("Direct NN result: ", evaluate_results(M,B_pred))
+    print(f"Direct NN result: {evaluate_results(M,B_pred)}", file=f)
+    #print("Postprocessed NN result: ", evaluate_results(M,B_f))
+    #print(f"Postprocessed NN result: {evaluate_results(M,B_f)}", file=f)
 f.close()

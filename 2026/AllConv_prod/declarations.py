@@ -3,10 +3,8 @@ from __future__ import annotations
 #-----training and validation parameters-----
 K = 3
 L = 0
-g = 3
 HOP = 1024
 threshold = 0.511
-validation_track = "Prelude-in-E-Minor-Nr-4.wav"
 dataset_file = "./traindata.npz"
 RANDOM_SEED = 42
 #--------------------------------------------
@@ -15,6 +13,7 @@ import os
 # TensorFlow configuration (before importing TensorFlow)
 os.environ["TF_ENABLE_ONEDNN_OPTS"] = "0"
 os.environ["TF_DETERMINISTIC_OPS"] = "1"
+os.environ['TF_CPP_MIN_LOG_LEVEL'] = '3'
 
 import tensorflow as tf
 from typing import Union
@@ -793,10 +792,12 @@ def read_wav_as_float(file_path):
 
     return sr, np.ascontiguousarray(x)
 
-def get_files(extension):
+def get_files(extension, directory=None):
+    directory = Path(directory) if directory is not None else Path.cwd()
+
     return sorted(
         str(file)
-        for file in Path.cwd().rglob(f"*.{extension}")
+        for file in directory.rglob(f"*.{extension}")
     )
 
 def midi_to_cqt_labels(
@@ -1375,32 +1376,13 @@ def make_features(H):
     )
 
 def extract_binary_data():
-  midi_notes = np.arange(21, 109)
-
-  C_pitch = make_pitch_cross_weights_v2(
-        midi_notes,
-        close_weight=0.15,
-        close_range=4,
-        close_decay=2.0,
-        interval_weights={
-            0: 0.25,
-            4: 0.10,
-            7: 0.10,
-        }
-    )
-
-  C = np.zeros((89, 89), dtype=np.float64)
-  C[:88, :88] = C_pitch
-
-  V = exponential_temporal_weights(
-        radius=2,
-        decay=1.0,
-        normalize=True
-    )
   dir_path = os.path.dirname(os.path.realpath(__file__))
   l = get_files("wav")
-  l.remove(dir_path+"/"+validation_track)
+  l_v = [dir_path+"/"+k for k in get_files("wav","test")]
+  l = [x for x in l if x not in l_v]
   r = get_files("mid")
+  r_v = [dir_path+"/"+k for k in get_files("mid","test")]
+  r = [x for x in r if x not in r_v]
   for m in l.copy():
     if(not m[:-3]+"mid" in r):
       l.remove(m)
@@ -1423,13 +1405,8 @@ def extract_binary_data():
     W, H = regularized_nmf_tf(
         spectrogram,
         W_init=mask,
-        mu1=1e-5,
+        mu1=1e-3,
         p=1.0,
-        mu2=0.0001,
-        cross_weights=C,
-        mu3=0.0001,
-        temporal_weights=V,
-        temporal_exponential=True,
         divergence="kl",
         update="both",
         normalize_W=False,
